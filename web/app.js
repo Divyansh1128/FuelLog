@@ -83,7 +83,7 @@ function renderObStep() {
   $$(".ob-step").forEach((s) => s.classList.toggle("hidden", +s.dataset.step !== obStep));
   $$(".steps .dot").forEach((d, i) => d.classList.toggle("on", i <= obStep));
   $("#ob-back").classList.toggle("hidden", obStep === 0);
-  $("#ob-next").textContent = obStep === 2 ? "Set my targets" : "Next";
+  $("#ob-next").textContent = obStep === 2 ? "Set my targets" : "Continue";
 }
 $$(".choices button").forEach((b) => b.addEventListener("click", () => {
   $$(".choices button").forEach((x) => x.classList.remove("sel")); b.classList.add("sel");
@@ -134,51 +134,57 @@ function renderAll() { renderHeader(); renderTotals(); renderLog(); renderPlan()
 function renderHeader() {
   const p = state.profile;
   const h = new Date().getHours();
-  $("#hello").textContent = `${h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"}, ${p.name.split(" ")[0]}`;
   const k = dateKey(viewDate);
   const yest = new Date(); yest.setDate(yest.getDate() - 1);
-  $("#date-label").textContent = isToday() ? "Today" : k === dateKey(yest) ? "Yesterday" :
-    viewDate.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  const long = viewDate.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  $("#date-label").textContent = isToday() ? "Today" : k === dateKey(yest) ? "Yesterday" : long;
+  $("#hello").textContent = isToday()
+    ? `${long} · ${h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"}, ${p.name.split(" ")[0]}`
+    : (k === dateKey(yest) ? long : "Past day");
   $("#next-day").style.visibility = isToday() ? "hidden" : "visible";
-  $("#ai-pill").textContent = aiOn ? "AI on" : "AI off";
-  $("#ai-pill").classList.toggle("on", aiOn);
-  $("#ai-pill").title = aiOn ? `${aiModel} is estimating macros and planning meals` : "No AI key on the server — using built-in food list";
+  const pill = $("#ai-pill");
+  $("span", pill).textContent = aiOn ? "AI ready" : "Offline mode";
+  pill.classList.toggle("on", aiOn);
+  pill.title = aiOn ? `${aiModel} estimates meals and plans your day` : "No AI key on the server; using the built-in food list";
 }
 
+const fmt = (n) => r0(n).toLocaleString("en-IN");
 function renderTotals() {
   const t = state.targets, s = totals(dayItems());
   const left = t.kcal - s.kcal;
-  $("#kcal-left").textContent = r0(Math.abs(left));
-  $("#kcal-sub").textContent = left >= 0 ? "kcal left" : "kcal over";
-  const ring = $("#ring-kcal");
-  ring.style.strokeDashoffset = 326.7 * (1 - Math.min(1, s.kcal / t.kcal));
-  ring.classList.toggle("over", left < 0);
-  for (const m of ["protein", "carbs", "fat", "kcal"]) {
+  $("#kcal-left").textContent = fmt(Math.abs(left));
+  $("#kcal-left").classList.toggle("over", left < 0);
+  $("#kcal-sub").textContent = left >= 0 ? "Calories remaining" : "Calories over target";
+  $("#m-kcal").textContent = `${fmt(s.kcal)} eaten of ${fmt(t.kcal)}`;
+  const kb = $("#b-kcal");
+  kb.style.width = `${Math.min(100, (s.kcal / t.kcal) * 100)}%`;
+  kb.classList.toggle("over", left < 0);
+  for (const m of ["protein", "carbs", "fat"]) {
     const pct = (s[m] / t[m]) * 100;
     const bar = $(`#b-${m}`);
     bar.style.width = `${Math.min(100, pct)}%`;
     bar.classList.toggle("over", m !== "protein" && pct > 110);
-    $(`#m-${m}`).textContent = m === "kcal" ? `${r0(s[m])} / ${t[m]}` : `${r0(s[m])} / ${t[m]} g`;
+    $(`#m-${m}`).innerHTML = `<b>${r0(s[m])}</b> / ${t[m]} g`;
   }
 }
 
 const ORDER = ["Breakfast", "Pre-workout", "Lunch", "Snack", "Post-workout", "Dinner"];
 function renderLog() {
   const items = [...dayItems()].sort((a, b) => (a.time || "").localeCompare(b.time || ""));
-  if (!items.length) { $("#log").innerHTML = `<div class="empty">Nothing logged ${isToday() ? "yet today" : "this day"}.</div>`; return; }
+  if (!items.length) { $("#log").innerHTML = `<div class="empty">${isToday() ? "Nothing yet. Meals you log will show up here." : "Nothing was logged on this day."}</div>`; return; }
   const groups = {};
   for (const i of items) (groups[i.meal || "Other"] ||= []).push(i);
   const keys = Object.keys(groups).sort((a, b) => (ORDER.indexOf(a) + 99) % 99 - (ORDER.indexOf(b) + 99) % 99);
   $("#log").innerHTML = keys.map((g) => {
     const t = totals(groups[g]);
-    return `<div class="meal-group"><h3><span>${esc(g)}</span><span>${r0(t.kcal)} kcal · ${r0(t.protein)} g P</span></h3>
+    return `<div class="meal-group"><h3><span>${esc(g)}</span><span>${fmt(t.kcal)} kcal · ${r0(t.protein)} g protein</span></h3>
       ${groups[g].map((i) => `<div class="item">
-        <div><div class="nm">${esc(i.name)}</div><div class="mac">${esc(i.time)} · P ${r1(i.protein)} · C ${r1(i.carbs)} · F ${r1(i.fat)}</div></div>
-        <div class="kc">${r0(i.kcal)} <button class="del" data-del="${i.id}" title="Delete">✕</button></div></div>`).join("")}</div>`;
+        <div><div class="nm">${esc(i.name)}</div><div class="mac">${esc(i.time)} · ${r1(i.protein)}P · ${r1(i.carbs)}C · ${r1(i.fat)}F</div></div>
+        <div class="kc">${fmt(i.kcal)}<small>kcal</small><button class="del" data-del="${i.id}" aria-label="Delete"><svg><use href="#i-x"/></svg></button></div></div>`).join("")}</div>`;
   }).join("");
 }
 $("#log").addEventListener("click", (e) => {
-  const id = e.target.dataset.del;
+  const id = e.target.closest("[data-del]")?.dataset.del;
   if (!id) return;
   const arr = dayItems();
   arr.splice(arr.findIndex((i) => i.id === id), 1);
@@ -231,21 +237,23 @@ function renderPreview(note) {
   const pv = $("#preview");
   if (!pendingItems || !pendingItems.length) {
     pv.classList.remove("hidden");
-    pv.innerHTML = `<p class="muted">${esc(note || "Couldn't recognise any food.")} Try Quick add or Manual.</p>`;
+    pv.innerHTML = `<p class="note">${esc(note || "Couldn't recognise any food.")} Try the food list or enter it manually.</p>`;
     return;
   }
   const t = totals(pendingItems);
   pv.classList.remove("hidden");
-  pv.innerHTML = `<div class="items">
-    <div class="pv-item pv-head"><span>Food</span><span>kcal</span><span>P</span><span>C</span><span>F</span><span></span></div>
+  pv.innerHTML = `<div class="pv-table">
+    <div class="pv-item pv-head"><span>Item</span><span>kcal</span><span>P</span><span>C</span><span>F</span><span></span></div>
     ${pendingItems.map((i, n) => `<div class="pv-item" data-n="${n}">
       <input data-f="name" value="${esc(i.name)}${i.quantity && !i.name.includes(i.quantity) ? ` (${esc(i.quantity)})` : ""}">
       <input data-f="kcal" type="number" value="${r0(i.kcal)}"><input data-f="protein" type="number" step="0.1" value="${r1(i.protein)}">
       <input data-f="carbs" type="number" step="0.1" value="${r1(i.carbs)}"><input data-f="fat" type="number" step="0.1" value="${r1(i.fat)}">
-      <button class="del" data-rm="${n}" title="Remove">✕</button></div>`).join("")}
+      <button type="button" class="del" data-rm="${n}" aria-label="Remove"><svg><use href="#i-x"/></svg></button></div>`).join("")}
     </div>
-    <p class="muted small">Total ≈ <b>${r0(t.kcal)} kcal</b>, <b>${r0(t.protein)} g protein</b>. ${esc(note || "")} Edit anything that looks off.</p>
-    <div class="row btns"><button class="primary" id="pv-save">Add to log</button><button class="ghost" id="pv-cancel">Cancel</button></div>`;
+    <div class="pv-total">
+      <p class="note">About <b>${fmt(t.kcal)} kcal</b> and <b>${r0(t.protein)} g protein</b>. ${esc(note || "")} Adjust anything that looks off.</p>
+      <div class="actions"><button class="btn" id="pv-cancel">Discard</button><button class="btn btn-primary" id="pv-save">Add to log</button></div>
+    </div>`;
 }
 $("#preview").addEventListener("input", (e) => {
   const row = e.target.closest(".pv-item"); const f = e.target.dataset.f;
@@ -254,7 +262,8 @@ $("#preview").addEventListener("input", (e) => {
   if (f === "name") pendingItems[+row.dataset.n].quantity = "";
 });
 $("#preview").addEventListener("click", (e) => {
-  if (e.target.dataset.rm !== undefined) { pendingItems.splice(+e.target.dataset.rm, 1); renderPreview(); return; }
+  const rm = e.target.closest("[data-rm]");
+  if (rm) { pendingItems.splice(+rm.dataset.rm, 1); renderPreview(); return; }
   if (e.target.id === "pv-cancel") { pendingItems = null; $("#preview").classList.add("hidden"); return; }
   if (e.target.id === "pv-save") {
     const items = pendingItems.map((i) => ({ ...i, name: i.name }));
@@ -273,14 +282,14 @@ function renderFoods(q) {
   q = q.toLowerCase();
   const list = foods.filter((f) => f.name.toLowerCase().includes(q));
   $("#food-list").innerHTML = list.map((f) => `<div class="food">
-    <div><div>${esc(f.name)}</div><div class="mac">${esc(f.serving)} · ${f.kcal} kcal · P ${f.protein} · C ${f.carbs} · F ${f.fat}</div></div>
-    <input type="number" min="0.25" step="0.25" value="1" aria-label="servings">
-    <button class="primary small" data-food="${esc(f.name)}">Add</button></div>`).join("") || `<div class="empty">No match — use Estimate macros instead.</div>`;
+    <div><div class="nm">${esc(f.name)}</div><div class="mac">${esc(f.serving)} · ${f.kcal} kcal · ${f.protein}P · ${f.carbs}C · ${f.fat}F</div></div>
+    <input type="number" min="0.25" step="0.25" value="1" aria-label="Servings">
+    <button class="btn btn-sm" data-food="${esc(f.name)}">Add</button></div>`).join("") || `<div class="empty">No match. Describe it in the meal box and tap Estimate instead.</div>`;
 }
 $("#food-list").addEventListener("click", (e) => {
   const name = e.target.dataset.food; if (!name) return;
   const f = foods.find((x) => x.name === name);
-  const q = +e.target.previousElementSibling.value || 1;
+  const q = +e.target.closest(".food").querySelector("input").value || 1;
   addItems([{ name: `${f.name}${q !== 1 ? ` ×${q}` : ""}`, kcal: f.kcal * q, protein: f.protein * q, carbs: f.carbs * q, fat: f.fat * q }],
     $("#meal-type").value, $("#meal-time").value || nowHM());
 });
@@ -299,19 +308,21 @@ $$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("d
 function renderPlan() {
   const plan = (state.plans || {})[dateKey(viewDate)];
   $("#suggest-btn").classList.toggle("hidden", !isToday());
+  if (plan) $("#suggest-btn").textContent = "Re-plan";
+  else $("#suggest-btn").textContent = "Plan my day";
   if (!plan) {
-    $("#suggestions").innerHTML = isToday()
-      ? `Tap <b>Plan my day</b> and I'll tell you what to eat for the rest of today to hit your targets.`
-      : `No plan saved for this day.`;
+    $("#suggestions").innerHTML = `<p class="note">${isToday()
+      ? "Get meal suggestions for the rest of today, based on what you've eaten and what's left of your targets."
+      : "No plan was made for this day."}</p>`;
     return;
   }
-  $("#suggestions").innerHTML = `<p class="sugg-summary">${esc(plan.summary)}</p>
-    ${plan.meals.map((m, n) => `<div class="sugg"><div class="when">${esc(m.when)}</div><div class="t">${esc(m.title)}</div>
-      <div class="f">${esc(m.foods)}</div>
-      <div class="h-row"><span class="mac">${r0(m.kcal)} kcal · P ${r0(m.protein)} · C ${r0(m.carbs)} · F ${r0(m.fat)}</span>
-      ${isToday() ? `<button class="ghost small" data-eat="${n}">I ate this</button>` : ""}</div></div>`).join("")}
+  $("#suggestions").innerHTML = `<p class="plan-summary">${esc(plan.summary)}</p>
+    <div class="plan-list">${plan.meals.map((m, n) => `<div class="sugg"><div class="when">${esc(m.when)}</div>
+      <div><div class="t">${esc(m.title)}</div><div class="f">${esc(m.foods)}</div>
+      <div class="mac">${fmt(m.kcal)} kcal · ${r0(m.protein)}P · ${r0(m.carbs)}C · ${r0(m.fat)}F</div></div>
+      ${isToday() ? `<button class="btn btn-sm" data-eat="${n}">I ate this</button>` : "<span></span>"}</div>`).join("")}</div>
     ${plan.tips?.length ? `<ul class="tips">${plan.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
-    <p class="muted small">Planned at ${esc(plan.at)}.</p>`;
+    <p class="plan-foot">Planned at ${esc(plan.at)}</p>`;
 }
 $("#suggest-btn").addEventListener("click", async () => {
   const btn = $("#suggest-btn");
@@ -326,11 +337,12 @@ $("#suggest-btn").addEventListener("click", async () => {
   finally { busy(btn, false); }
 });
 $("#suggestions").addEventListener("click", (e) => {
-  const n = e.target.dataset.eat; if (n === undefined) return;
+  const b = e.target.closest("[data-eat]"); if (!b) return;
+  const n = b.dataset.eat;
   const m = state.plans[dateKey(viewDate)].meals[+n];
   const mealName = /break/i.test(m.when) ? "Breakfast" : /lunch/i.test(m.when) ? "Lunch" : /dinner/i.test(m.when) ? "Dinner" : guessMeal(nowHM());
   addItems([{ name: `${m.title} — ${m.foods}`, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat }], mealName, nowHM());
-  e.target.disabled = true; e.target.textContent = "Logged ✓";
+  b.disabled = true; b.textContent = "Logged"; b.classList.add("done");
 });
 
 /* ------------------------------------------------------------------ coach chat */
@@ -346,7 +358,7 @@ function md(text) {
 function renderChat() {
   const hist = state.chat || [];
   const el = $("#chat-log");
-  el.innerHTML = `<div class="msg assistant">Ask me anything — "what should I eat before gym?", "is my protein too low?", "cheap high-protein veg snacks?"</div>` +
+  el.innerHTML = (hist.length ? "" : `<div class="msg assistant hint">Try “What should I eat before the gym?”, “Is my protein too low today?” or “Cheap high-protein veg snacks?”</div>`) +
     hist.map((m) => `<div class="msg ${m.role}">${m.role === "assistant" ? md(m.content) : esc(m.content)}</div>`).join("");
   el.scrollTop = el.scrollHeight;
 }
@@ -376,27 +388,50 @@ function lastNDays(n) {
 }
 function setupCanvas(c) {
   const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = +c.getAttribute("height");
+  const w = c.clientWidth, h = +(c.dataset.h ||= c.getAttribute("height"));
   c.width = w * dpr; c.height = h * dpr; c.style.height = h + "px";
   const ctx = c.getContext("2d"); ctx.scale(dpr, dpr);
   return { ctx, w, h };
+}
+function palette() {
+  const cs = getComputedStyle(document.documentElement), v = (n) => cs.getPropertyValue(n).trim();
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  return {
+    font: getComputedStyle(document.body).fontFamily, line: v("--line"), text: v("--text"), text3: v("--text-3"),
+    surface: v("--surface"), danger: v("--danger"), protein: v("--protein"),
+    kcalBar: dark ? "#5a5a5e" : "#c9c9c3", proteinFade: dark ? "rgba(79,179,147,.18)" : "rgba(31,111,92,.10)",
+  };
 }
 function renderProgress() {
   const days = lastNDays(14), t = state.targets;
   const rows = days.map((d) => ({ d, ...totals(state.days?.[dateKey(d)] || []) }));
   const { ctx, w, h } = setupCanvas($("#chart"));
-  const padL = 34, padB = 22, max = 150;
-  const y = (pct) => (h - padB) - (Math.min(pct, max) / max) * (h - padB - 8);
-  ctx.font = "11px system-ui"; ctx.fillStyle = "#8b93a3"; ctx.strokeStyle = "#2a2f3a";
-  for (const p of [0, 50, 100, 150]) { ctx.beginPath(); ctx.moveTo(padL, y(p)); ctx.lineTo(w, y(p)); ctx.stroke(); ctx.fillText(p + "%", 2, y(p) + 4); }
-  ctx.strokeStyle = "#4ade80"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(padL, y(100)); ctx.lineTo(w, y(100)); ctx.stroke(); ctx.setLineDash([]);
-  const bw = (w - padL) / rows.length;
+  const C = palette();
+  const padL = 36, padB = 24, top = 10, max = 150;
+  const y = (pct) => (h - padB) - (Math.min(pct, max) / max) * (h - padB - top);
+  ctx.font = `11px ${C.font}`; ctx.textBaseline = "middle"; ctx.lineWidth = 1;
+  for (const p of [0, 50, 100, 150]) {
+    ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(padL, Math.round(y(p)) + 0.5); ctx.lineTo(w, Math.round(y(p)) + 0.5); ctx.stroke();
+    ctx.fillStyle = C.text3; ctx.fillText(p + "%", 0, y(p));
+  }
+  ctx.strokeStyle = C.text3; ctx.setLineDash([3, 3]); ctx.beginPath();
+  ctx.moveTo(padL, Math.round(y(100)) + 0.5); ctx.lineTo(w, Math.round(y(100)) + 0.5); ctx.stroke(); ctx.setLineDash([]);
+  const bw = (w - padL) / rows.length, bar = Math.max(3, Math.min(10, bw * 0.26)), gap = 2;
+  const drawBar = (x, pct, color) => {
+    const yy = y(pct), hh = (h - padB) - yy; if (hh <= 0) return;
+    ctx.fillStyle = color; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, yy, bar, hh, [Math.min(3, bar / 2), Math.min(3, bar / 2), 0, 0]); else ctx.rect(x, yy, bar, hh);
+    ctx.fill();
+  };
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   rows.forEach((r, i) => {
-    const x = padL + i * bw + bw * 0.15, bwi = bw * 0.33;
-    if (r.kcal) { ctx.fillStyle = r.kcal > t.kcal * 1.1 ? "#f87171" : "#4ade80"; ctx.fillRect(x, y(r.kcal / t.kcal * 100), bwi, (h - padB) - y(r.kcal / t.kcal * 100)); }
-    if (r.protein) { ctx.fillStyle = "#60a5fa"; ctx.fillRect(x + bwi + 2, y(r.protein / t.protein * 100), bwi, (h - padB) - y(r.protein / t.protein * 100)); }
-    if (i % 2 === rows.length % 2 || rows.length < 8) { ctx.fillStyle = "#8b93a3"; ctx.fillText(r.d.getDate(), x, h - 6); }
+    const cx = padL + i * bw + bw / 2, x0 = cx - bar - gap / 2;
+    if (r.kcal) drawBar(x0, (r.kcal / t.kcal) * 100, r.kcal > t.kcal * 1.1 ? C.danger : C.kcalBar);
+    if (r.protein) drawBar(cx + gap / 2, (r.protein / t.protein) * 100, C.protein);
+    const today = i === rows.length - 1;
+    if (today || i % 2 === (rows.length - 1) % 2) { ctx.fillStyle = today ? C.text : C.text3; ctx.fillText(r.d.getDate(), cx, h - 6); }
   });
+  ctx.textAlign = "left";
   const logged = rows.filter((r) => r.kcal > 0);
   const avg = (k) => logged.length ? logged.reduce((s, r) => s + r[k], 0) / logged.length : 0;
   const hitP = logged.filter((r) => r.protein >= t.protein * 0.9).length;
@@ -404,41 +439,56 @@ function renderProgress() {
   let streak = 0;
   for (let i = hasLog(0) ? 0 : 1; i < 400 && hasLog(i); i++) streak++;
   $("#stats").innerHTML = `
-    <div class="stat"><b>${r0(avg("kcal"))}</b><small>avg kcal / day</small></div>
-    <div class="stat"><b>${r0(avg("protein"))} g</b><small>avg protein / day</small></div>
-    <div class="stat"><b>${hitP}/${logged.length}</b><small>days protein hit</small></div>
-    <div class="stat"><b>${streak} 🔥</b><small>logging streak</small></div>
-    <div class="stat"><b>${t.kcal}</b><small>kcal target</small></div>
+    <div class="stat"><b>${fmt(avg("kcal"))}</b><small>avg calories</small></div>
+    <div class="stat"><b>${r0(avg("protein"))} g</b><small>avg protein</small></div>
+    <div class="stat"><b>${hitP}/${logged.length}</b><small>protein days</small></div>
+    <div class="stat"><b>${streak} ${streak === 1 ? "day" : "days"}</b><small>streak</small></div>
+    <div class="stat"><b>${fmt(t.kcal)}</b><small>kcal target</small></div>
     <div class="stat"><b>${t.protein} g</b><small>protein target</small></div>`;
   renderWeight();
 }
 function renderWeight() {
   const entries = Object.entries(state.weights || {}).sort(([a], [b]) => a.localeCompare(b)).slice(-60);
   const { ctx, w, h } = setupCanvas($("#wchart"));
+  const C = palette();
+  ctx.font = `12px ${C.font}`;
   if (entries.length < 2) {
-    ctx.fillStyle = "#8b93a3"; ctx.font = "13px system-ui"; ctx.fillText("Log your weight a few times to see the trend.", 8, h / 2);
+    ctx.fillStyle = C.text3; ctx.textAlign = "center"; ctx.fillText("Log your weight on a few days to see the trend.", w / 2, h / 2); ctx.textAlign = "left";
   } else {
     const vals = entries.map((e) => e[1]);
-    const lo = Math.min(...vals) - 0.5, hi = Math.max(...vals) + 0.5;
-    const x = (i) => 34 + (i / (entries.length - 1)) * (w - 44), y = (v) => 10 + (1 - (v - lo) / (hi - lo)) * (h - 30);
-    ctx.font = "11px system-ui"; ctx.fillStyle = "#8b93a3";
-    ctx.fillText(hi.toFixed(1), 0, 14); ctx.fillText(lo.toFixed(1), 0, h - 20);
-    ctx.strokeStyle = "#60a5fa"; ctx.lineWidth = 2; ctx.beginPath();
+    const lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
+    const padL = 36, padB = 22, top = 8;
+    const x = (i) => padL + 6 + (i / (entries.length - 1)) * (w - padL - 12), y = (v) => top + (1 - (v - lo) / (hi - lo)) * (h - padB - top);
+    ctx.font = `11px ${C.font}`; ctx.textBaseline = "middle"; ctx.lineWidth = 1;
+    for (const v of [lo, (lo + hi) / 2, hi]) {
+      ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(padL, Math.round(y(v)) + 0.5); ctx.lineTo(w, Math.round(y(v)) + 0.5); ctx.stroke();
+      ctx.fillStyle = C.text3; ctx.fillText(v.toFixed(v % 1 ? 1 : 0), 0, y(v));
+    }
+    const grad = ctx.createLinearGradient(0, top, 0, h - padB);
+    grad.addColorStop(0, C.proteinFade); grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.beginPath(); entries.forEach(([, v], i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
+    ctx.lineTo(x(entries.length - 1), h - padB); ctx.lineTo(x(0), h - padB); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    ctx.strokeStyle = C.protein; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.beginPath();
     entries.forEach(([, v], i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v)))); ctx.stroke();
-    ctx.fillStyle = "#60a5fa"; entries.forEach(([, v], i) => { ctx.beginPath(); ctx.arc(x(i), y(v), 3, 0, 7); ctx.fill(); });
-    ctx.fillStyle = "#8b93a3"; ctx.fillText(entries[0][0].slice(5), 34, h - 4); ctx.fillText(entries.at(-1)[0].slice(5), w - 40, h - 4);
+    const lx = x(entries.length - 1), ly = y(vals.at(-1));
+    ctx.fillStyle = C.surface; ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, 7); ctx.fill();
+    ctx.strokeStyle = C.protein; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, 7); ctx.stroke();
+    const d = (k) => new Date(k + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    ctx.fillStyle = C.text3; ctx.textBaseline = "alphabetic";
+    ctx.fillText(d(entries[0][0]), padL, h - 4); ctx.textAlign = "right"; ctx.fillText(d(entries.at(-1)[0]), w, h - 4); ctx.textAlign = "left";
   }
   const first = entries[0], last = entries.at(-1);
   let note = "";
   if (first && last && first !== last) {
     const diff = last[1] - first[1];
     const weeks = Math.max(1, (new Date(last[0]) - new Date(first[0])) / 6048e5);
-    note = `${diff >= 0 ? "+" : ""}${diff.toFixed(1)} kg since ${first[0]} (${(diff / weeks).toFixed(2)} kg/week).`;
+    const since = new Date(first[0] + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    note = `${diff >= 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} kg since ${since}, about ${Math.abs(diff / weeks).toFixed(2)} kg a week.`;
     const g = state.profile.goal;
-    if (g === "cut" && diff / weeks > -0.2 && weeks >= 2) note += " Fat loss is slow — consider dropping ~150 kcal.";
-    if ((g === "bulk" || g === "leanbulk") && diff / weeks < 0.1 && weeks >= 2) note += " Gain is slow — consider adding ~150 kcal.";
+    if (g === "cut" && diff / weeks > -0.2 && weeks >= 2) note += " Fat loss is slow. Consider eating about 150 kcal less.";
+    if ((g === "bulk" || g === "leanbulk") && diff / weeks < 0.1 && weeks >= 2) note += " Gain is slow. Consider eating about 150 kcal more.";
   }
-  if (state.profile.target_kg && last) note += ` Target: ${state.profile.target_kg} kg (${(state.profile.target_kg - last[1]).toFixed(1)} kg to go).`;
+  if (state.profile.target_kg && last) note += ` ${Math.abs(state.profile.target_kg - last[1]).toFixed(1)} kg to go to your ${state.profile.target_kg} kg target.`;
   $("#weight-note").textContent = note;
 }
 $("#weight-form").addEventListener("submit", (e) => {
@@ -448,7 +498,7 @@ $("#weight-form").addEventListener("submit", (e) => {
   state.profile.weight_kg = v;
   if (!state.targets.custom) state.targets = computeTargets(state.profile);
   save(); $("#weight-in").value = ""; renderProgress(); renderTotals(); renderProfile();
-  toast("Weight saved" + (state.targets.custom ? "" : " — targets updated"));
+  toast("Weight saved" + (state.targets.custom ? "" : ". Targets updated."));
 });
 
 /* ------------------------------------------------------------------ profile */
@@ -460,9 +510,9 @@ function renderProfile() {
   const f = $("#target-form").elements;
   for (const k of ["kcal", "protein", "carbs", "fat"]) f[k].value = t[k];
   const calc = computeTargets(p);
-  $("#target-explain").innerHTML = `<p>BMR ≈ <b>${calc.bmr}</b> kcal, maintenance ≈ <b>${calc.tdee}</b> kcal.
-    Goal <b>${esc(GOALS[p.goal]?.label)}</b> → ${calc.kcal} kcal and ${GOALS[p.goal]?.pkg} g protein per kg.
-    ${t.custom ? "<br><b>You're using custom targets.</b>" : ""}</p>`;
+  $("#target-explain").innerHTML = `You burn about <b>${fmt(calc.tdee)} kcal</b> a day (${fmt(calc.bmr)} at rest).
+    For a ${esc(GOALS[p.goal]?.label.toLowerCase())} that means <b>${fmt(calc.kcal)} kcal</b> and ${GOALS[p.goal]?.pkg} g protein per kg of bodyweight.
+    ${t.custom ? " You're using custom targets." : ""}`;
   $("#profile-view").innerHTML = `<div class="kv">
     <span>Name</span><span>${esc(p.name)}</span><span>Age / sex</span><span>${p.age} · ${esc(p.sex)}</span>
     <span>Height / weight</span><span>${p.height_cm} cm · ${p.weight_kg} kg</span>
@@ -502,13 +552,15 @@ $("#reset").addEventListener("click", () => {
 /* ------------------------------------------------------------------ tabs + boot */
 
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => {
-  $$(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  $$(".tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === b.dataset.tab));
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${b.dataset.tab}`));
   if (b.dataset.tab === "progress") renderProgress();
   if (b.dataset.tab === "coach") renderChat();
   window.scrollTo(0, 0);
 }));
-window.addEventListener("resize", () => { if (!$("#tab-progress").classList.contains("hidden")) renderProgress(); });
+const redrawCharts = () => { if (state.profile && !$("#tab-progress").classList.contains("hidden")) renderProgress(); };
+window.addEventListener("resize", redrawCharts);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redrawCharts);
 
 (async function boot() {
   try { const c = await api("/api/config"); aiOn = c.ai; aiModel = c.model || "AI"; } catch { aiOn = false; }
