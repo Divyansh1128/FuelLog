@@ -13,6 +13,9 @@ log = logging.getLogger("fuellog.ai")
 T = TypeVar("T", bound=BaseModel)
 
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+# Other free-tier models to try when the first one is overloaded or unavailable.
+GEMINI_BACKUPS = [m for m in ("gemini-3.6-flash", "gemini-3.5-flash-lite") if m != GEMINI_MODEL]
+_RETRYABLE = {404, 429, 500, 503, 504}
 CLAUDE_MODEL = os.environ.get("FUELLOG_MODEL", "claude-opus-5-5")
 
 
@@ -41,6 +44,21 @@ def _gemini_client():
     return _gemini
 
 
+def _gemini_generate(contents, config):
+    """generate_content with fallback across free models on overload/quota errors."""
+    from google.genai import errors
+    last = None
+    for model in [GEMINI_MODEL, *GEMINI_BACKUPS]:
+        try:
+            return _gemini_client().models.generate_content(model=model, contents=contents, config=config)
+        except errors.APIError as e:
+            if (getattr(e, "code", 0) or 0) not in _RETRYABLE:
+                raise
+            log.warning("Gemini %s failed (%s), trying next model", model, getattr(e, "code", "?"))
+            last = e
+    raise last
+
+
 def _gemini_error(e: Exception) -> HTTPException:
     from google.genai import errors
     if isinstance(e, errors.APIError):
@@ -50,7 +68,8 @@ def _gemini_error(e: Exception) -> HTTPException:
             return HTTPException(503, "Gemini key is invalid. Check GEMINI_API_KEY on the server.")
         if code == 429:
             return HTTPException(429, "Free Gemini limit reached for now. Wait a minute and try again.")
-        return HTTPException(502, f"AI error ({code}). Try again.")
+        msg = (getattr(e, "message", None) or str(e))[:160]
+        return HTTPException(502, f"Gemini error {code}: {msg}")
     log.exception("unexpected Gemini failure")
     return HTTPException(502, "Couldn't reach the AI service. Try again.")
 
@@ -92,10 +111,9 @@ def structured(system: str, prompt: str, schema: Type[T], effort: str = "low") -
     try:
         if p == "gemini":
             from google.genai import types
-            resp = _gemini_client().models.generate_content(
-                model=GEMINI_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(
+            resp = _gemini_generate(
+                prompt,
+                types.GenerateContentConfig(
                     system_instruction=system,
                     response_mime_type="application/json",
                     response_json_schema=schema.model_json_schema(),
@@ -138,10 +156,7 @@ def chat(system: str, messages: List[dict]) -> str:
                               parts=[types.Part(text=m["content"])])
                 for m in messages
             ]
-            resp = _gemini_client().models.generate_content(
-                model=GEMINI_MODEL, contents=contents,
-                config=types.GenerateContentConfig(system_instruction=system),
-            )
+            resp = _gemini_generate(contents, types.GenerateContentConfig(system_instruction=system))
             return (resp.text or "").strip()
 
         resp = _claude_client().beta.messages.create(
