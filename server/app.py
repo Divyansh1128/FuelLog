@@ -261,7 +261,7 @@ def parse_meal(r: ParseRequest):
         + (f"User profile: {profile_text(r.profile)}\n" if r.profile else "")
         + f"Meal: {text}"
     )
-    return ai.structured(SYSTEM, prompt, ParsedMeal, effort="low")
+    return ai.structured(SYSTEM, prompt, ParsedMeal, effort="low", fast=True)
 
 
 @app.post("/api/suggest", response_model=DayPlan)

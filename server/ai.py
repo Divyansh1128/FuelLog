@@ -15,6 +15,8 @@ T = TypeVar("T", bound=BaseModel)
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 # Other free-tier models to try when the first one is overloaded or unavailable.
 GEMINI_BACKUPS = [m for m in ("gemini-3.6-flash", "gemini-3.5-flash-lite") if m != GEMINI_MODEL]
+# Fastest free model, used for quick jobs like estimating a meal's macros.
+GEMINI_FAST_MODEL = os.environ.get("GEMINI_FAST_MODEL", "gemini-3.5-flash-lite")
 _RETRYABLE = {404, 429, 500, 503, 504}
 CLAUDE_MODEL = os.environ.get("FUELLOG_MODEL", "claude-opus-5-5")
 
@@ -50,11 +52,14 @@ def _gemini_client():
     return _gemini
 
 
-def _gemini_generate(contents, config):
+def _gemini_generate(contents, config, fast: bool = False):
     """generate_content with fallback across free models on overload/quota errors."""
     from google.genai import errors
+    order = [GEMINI_MODEL, *GEMINI_BACKUPS]
+    if fast:
+        order = [GEMINI_FAST_MODEL] + [m for m in order if m != GEMINI_FAST_MODEL]
     last = None
-    for model in [GEMINI_MODEL, *GEMINI_BACKUPS]:
+    for model in order:
         try:
             return _gemini_client().models.generate_content(model=model, contents=contents, config=config)
         except errors.APIError as e:
@@ -114,7 +119,7 @@ def _claude_error(e: Exception) -> HTTPException:
 # ------------------------------------------------------------------ public API
 
 
-def structured(system: str, prompt: str, schema: Type[T], effort: str = "low") -> T:
+def structured(system: str, prompt: str, schema: Type[T], effort: str = "low", fast: bool = False) -> T:
     """One request that must return JSON matching `schema`."""
     p = provider()
     try:
@@ -127,6 +132,7 @@ def structured(system: str, prompt: str, schema: Type[T], effort: str = "low") -
                     response_mime_type="application/json",
                     response_json_schema=schema.model_json_schema(),
                 ),
+                fast=fast,
             )
             if not resp.text:
                 raise HTTPException(502, "The AI returned nothing. Try rephrasing.")

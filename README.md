@@ -29,7 +29,7 @@ The free plan sleeps after 15 minutes idle, so the first load after a break take
 
 ## AI providers
 
-- **Gemini (default, free tier):** set `GEMINI_API_KEY`. Model `gemini-3.8-flash`; change it with `GEMINI_MODEL`. Free-tier prompts may be used by Google to improve its products.
+- **Gemini (default, free tier):** set `GEMINI_API_KEY`. Meal estimates use `gemini-3.5-flash-lite` for speed (`GEMINI_FAST_MODEL`); day plans and chat use `gemini-3.8-flash` (`GEMINI_MODEL`). If one is busy it falls back to the other free models. Free-tier prompts may be used by Google to improve its products.
 - **Claude:** set `ANTHROPIC_API_KEY` instead (paid). Model `claude-opus-5-5`; change it with `FUELLOG_MODEL`. Server-side refusal fallbacks are on.
 
 If both keys are set, Gemini is used.
