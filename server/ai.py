@@ -40,7 +40,13 @@ def _gemini_client():
     global _gemini
     if _gemini is None:
         from google import genai
-        _gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        from google.genai import types
+        # Our own loop retries across models, so stop the SDK from retrying one busy
+        # model for minutes. 30 s per attempt keeps the worst case around 90 s.
+        _gemini = genai.Client(
+            api_key=os.environ["GEMINI_API_KEY"],
+            http_options=types.HttpOptions(timeout=30_000, retry_options=types.HttpRetryOptions(attempts=1)),
+        )
     return _gemini
 
 
@@ -56,6 +62,9 @@ def _gemini_generate(contents, config):
                 raise
             log.warning("Gemini %s failed (%s), trying next model", model, getattr(e, "code", "?"))
             last = e
+        except Exception as e:  # noqa: BLE001  timeouts / dropped connections
+            log.warning("Gemini %s failed (%s), trying next model", model, type(e).__name__)
+            last = e
     raise last
 
 
@@ -70,8 +79,8 @@ def _gemini_error(e: Exception) -> HTTPException:
             return HTTPException(429, "Free Gemini limit reached for now. Wait a minute and try again.")
         msg = (getattr(e, "message", None) or str(e))[:160]
         return HTTPException(502, f"Gemini error {code}: {msg}")
-    log.exception("unexpected Gemini failure")
-    return HTTPException(502, "Couldn't reach the AI service. Try again.")
+    log.warning("Gemini unreachable: %r", e)
+    return HTTPException(504, "Gemini is busy or slow right now. Try again in a minute.")
 
 
 # ------------------------------------------------------------------ Claude
