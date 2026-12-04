@@ -15,6 +15,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 let state = load();
 let viewDate = new Date();
 let aiOn = false;
+let aiModel = "AI";
 let foods = [];
 let pendingItems = null;
 
@@ -141,7 +142,7 @@ function renderHeader() {
   $("#next-day").style.visibility = isToday() ? "hidden" : "visible";
   $("#ai-pill").textContent = aiOn ? "AI on" : "AI off";
   $("#ai-pill").classList.toggle("on", aiOn);
-  $("#ai-pill").title = aiOn ? "Claude is estimating macros and planning meals" : "Server has no ANTHROPIC_API_KEY — using built-in food list";
+  $("#ai-pill").title = aiOn ? `${aiModel} is estimating macros and planning meals` : "No AI key on the server — using built-in food list";
 }
 
 function renderTotals() {
@@ -489,6 +490,6 @@ $$(".tabs button").forEach((b) => b.addEventListener("click", () => {
 window.addEventListener("resize", () => { if (!$("#tab-progress").classList.contains("hidden")) renderProgress(); });
 
 (async function boot() {
-  try { aiOn = (await api("/api/config")).ai; } catch { aiOn = false; }
+  try { const c = await api("/api/config"); aiOn = c.ai; aiModel = c.model || "AI"; } catch { aiOn = false; }
   if (state.profile && state.targets) startApp(); else showOnboarding();
 })();

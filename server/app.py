@@ -12,30 +12,20 @@ import re
 from pathlib import Path
 from typing import List, Literal, Optional
 
-import anthropic
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import ai
 from .foods import as_dicts
 
 log = logging.getLogger("fuellog")
-MODEL = os.environ.get("FUELLOG_MODEL", "claude-opus-5-5")
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-
-_client: Optional[anthropic.Anthropic] = None
 
 
 def ai_enabled() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
-
-
-def client() -> anthropic.Anthropic:
-    global _client
-    if _client is None:
-        _client = anthropic.Anthropic(timeout=90.0)
-    return _client
+    return ai.provider() is not None
 
 
 app = FastAPI(title="FuelLog")
@@ -162,40 +152,6 @@ def day_text(t: Targets, eaten: List[LoggedItem], now: str) -> str:
     )
 
 
-def ai_parse(output_model, prompt: str, effort: str = "low"):
-    """Structured-output call. Server-side fallbacks re-run a declined request on
-    another model automatically."""
-    resp = client().beta.messages.parse(
-        model=MODEL,
-        max_tokens=8000,
-        system=SYSTEM,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        output_config={"effort": effort},
-        messages=[{"role": "user", "content": prompt}],
-        output_format=output_model,
-    )
-    if resp.stop_reason == "refusal" or resp.parsed_output is None:
-        raise HTTPException(502, "The AI couldn't answer that one. Try rephrasing.")
-    return resp.parsed_output
-
-
-def ai_error(e: Exception) -> HTTPException:
-    if isinstance(e, HTTPException):
-        return e
-    if isinstance(e, anthropic.AuthenticationError):
-        return HTTPException(503, "AI key is invalid. Check ANTHROPIC_API_KEY on the server.")
-    if isinstance(e, anthropic.RateLimitError):
-        return HTTPException(429, "AI is rate limited right now. Try again in a minute.")
-    if isinstance(e, anthropic.APIStatusError):
-        log.warning("Anthropic error %s: %s", e.status_code, e.message)
-        return HTTPException(502, f"AI error ({e.status_code}). Try again.")
-    if isinstance(e, anthropic.APIConnectionError):
-        return HTTPException(502, "Couldn't reach the AI service. Try again.")
-    log.exception("unexpected AI failure")
-    return HTTPException(500, "Something went wrong with the AI request.")
-
-
 # ---------------------------------------------------------------- offline fallbacks
 
 _FOODS = as_dicts()
@@ -269,7 +225,7 @@ def offline_suggest(r: SuggestRequest) -> DayPlan:
                 "These are simple picks from the built-in list (AI is off).",
         meals=meals,
         tips=["Prioritise protein first, then fill calories with carbs.",
-              "Set ANTHROPIC_API_KEY on the server for personalised AI plans."],
+              "Set GEMINI_API_KEY on the server (free from aistudio.google.com) for personalised AI plans."],
     )
 
 
@@ -283,7 +239,7 @@ def health():
 
 @app.get("/api/config")
 def config():
-    return {"ai": ai_enabled(), "model": MODEL if ai_enabled() else None}
+    return {"ai": ai_enabled(), "provider": ai.provider(), "model": ai.model_name()}
 
 
 @app.get("/api/foods")
@@ -305,10 +261,7 @@ def parse_meal(r: ParseRequest):
         + (f"User profile: {profile_text(r.profile)}\n" if r.profile else "")
         + f"Meal: {text}"
     )
-    try:
-        return ai_parse(ParsedMeal, prompt, effort="low")
-    except Exception as e:  # noqa: BLE001
-        raise ai_error(e)
+    return ai.structured(SYSTEM, prompt, ParsedMeal, effort="low")
 
 
 @app.post("/api/suggest", response_model=DayPlan)
@@ -324,16 +277,13 @@ def suggest(r: SuggestRequest):
         "gone over, say so plainly and suggest how to keep the rest of the day light. "
         "Make the meal macros add up to roughly what is remaining."
     )
-    try:
-        return ai_parse(DayPlan, prompt, effort="medium")
-    except Exception as e:  # noqa: BLE001
-        raise ai_error(e)
+    return ai.structured(SYSTEM, prompt, DayPlan, effort="medium")
 
 
 @app.post("/api/chat")
 def chat(r: ChatRequest):
     if not ai_enabled():
-        return {"reply": "The AI coach is off because the server has no ANTHROPIC_API_KEY. "
+        return {"reply": "The AI coach is off because the server has no GEMINI_API_KEY (or ANTHROPIC_API_KEY). "
                          "Tracking and quick-add still work."}
     history = [t for t in r.history if t.content.strip()][-20:]
     if not history or history[-1].role != "user":
@@ -342,21 +292,7 @@ def chat(r: ChatRequest):
                f"{day_text(r.targets, r.eaten, r.now)}")
     msgs = [{"role": "user", "content": context}, {"role": "assistant", "content": "Got it."}]
     msgs += [{"role": t.role, "content": t.content[:4000]} for t in history]
-    try:
-        resp = client().beta.messages.create(
-            model=MODEL,
-            max_tokens=4000,
-            system=SYSTEM + " Keep replies under 150 words unless asked for detail. Plain text, short bullet lists are fine.",
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            output_config={"effort": "low"},
-            messages=msgs,
-        )
-    except Exception as e:  # noqa: BLE001
-        raise ai_error(e)
-    if resp.stop_reason == "refusal":
-        return {"reply": "I can't help with that one — ask me something about your diet or training."}
-    text = "".join(b.text for b in resp.content if b.type == "text").strip()
+    text = ai.chat(SYSTEM + " Keep replies under 150 words unless asked for detail. Plain text, short bullet lists are fine.", msgs)
     return {"reply": text or "(no reply)"}
 
 
