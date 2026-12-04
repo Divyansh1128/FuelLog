@@ -198,6 +198,19 @@ function addItems(list, meal, time) {
 $("#prev-day").addEventListener("click", () => { viewDate.setDate(viewDate.getDate() - 1); renderAll(); });
 $("#next-day").addEventListener("click", () => { if (!isToday()) { viewDate.setDate(viewDate.getDate() + 1); renderAll(); } });
 
+// Roll over to the new day at midnight, even if the tab was left open (unless you were
+// looking at an older day on purpose).
+let lastToday = dateKey(new Date());
+function checkNewDay() {
+  const now = dateKey(new Date());
+  if (now === lastToday) return;
+  const wasOnToday = dateKey(viewDate) === lastToday;
+  lastToday = now;
+  if (wasOnToday && state.profile) { viewDate = new Date(); renderAll(); }
+}
+setInterval(checkNewDay, 60_000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkNewDay(); });
+
 /* ------------------------------------------------------------------ meal logging */
 
 $("#meal-form").addEventListener("submit", async (e) => {
