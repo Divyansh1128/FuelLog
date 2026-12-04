@@ -6,6 +6,7 @@ and proxies AI calls so the Anthropic API key never reaches the browser.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -296,9 +297,26 @@ def chat(r: ChatRequest):
     return {"reply": text or "(no reply)"}
 
 
-app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+class _RevalidatedStatic(StaticFiles):
+    """Static files the browser must re-check before reusing, so a deploy is never
+    shown with a stale stylesheet or script."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+app.mount("/static", _RevalidatedStatic(directory=WEB_DIR), name="static")
+
+
+def _stamp(name: str) -> str:
+    return hashlib.sha1((WEB_DIR / name).read_bytes()).hexdigest()[:10]
 
 
 @app.get("/")
 def index():
-    return FileResponse(WEB_DIR / "index.html")
+    html = (WEB_DIR / "index.html").read_text()
+    for name in ("style.css", "app.js"):
+        html = html.replace(f"/static/{name}\"", f"/static/{name}?v={_stamp(name)}\"")
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
