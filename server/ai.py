@@ -61,7 +61,16 @@ def _gemini_generate(contents, config, fast: bool = False):
     last = None
     for model in order:
         try:
-            return _gemini_client().models.generate_content(model=model, contents=contents, config=config)
+            try:
+                return _gemini_client().models.generate_content(model=model, contents=contents, config=config)
+            except errors.APIError as e:
+                # A model that doesn't accept our thinking setting: retry it once without.
+                if getattr(e, "code", 0) == 400 and "think" in str(e).lower() and config.thinking_config:
+                    log.warning("Gemini %s rejected thinking_config; retrying without", model)
+                    return _gemini_client().models.generate_content(
+                        model=model, contents=contents,
+                        config=config.model_copy(update={"thinking_config": None}))
+                raise
         except errors.APIError as e:
             if (getattr(e, "code", 0) or 0) not in _RETRYABLE:
                 raise
@@ -131,6 +140,8 @@ def structured(system: str, prompt: str, schema: Type[T], effort: str = "low", f
                     system_instruction=system,
                     response_mime_type="application/json",
                     response_json_schema=schema.model_json_schema(),
+                    # Macro estimates don't need deep reasoning; minimal thinking is much faster.
+                    thinking_config=types.ThinkingConfig(thinking_level="MINIMAL") if fast else None,
                 ),
                 fast=fast,
             )

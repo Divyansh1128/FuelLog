@@ -322,11 +322,19 @@ $("#suggestions").addEventListener("click", (e) => {
 
 /* ------------------------------------------------------------------ coach chat */
 
+// Minimal, safe markdown for coach replies: escape first, then bold/italic/bullets.
+function md(text) {
+  return esc(text)
+    .replace(/^[ \t]*[*-][ \t]+/gm, (m) => (m.startsWith(" ") || m.startsWith("\t") ? "&nbsp;&nbsp;&nbsp;◦ " : "• "))
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*(?!\s)(.+?)\*/g, "$1<i>$2</i>")
+    .replace(/^#{1,4}\s*(.+)$/gm, "<b>$1</b>");
+}
 function renderChat() {
   const hist = state.chat || [];
   const el = $("#chat-log");
   el.innerHTML = `<div class="msg assistant">Ask me anything — "what should I eat before gym?", "is my protein too low?", "cheap high-protein veg snacks?"</div>` +
-    hist.map((m) => `<div class="msg ${m.role}">${esc(m.content)}</div>`).join("");
+    hist.map((m) => `<div class="msg ${m.role}">${m.role === "assistant" ? md(m.content) : esc(m.content)}</div>`).join("");
   el.scrollTop = el.scrollHeight;
 }
 $("#chat-form").addEventListener("submit", async (e) => {
