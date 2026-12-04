@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import List, Optional, Type, TypeVar
 
 from fastapi import HTTPException
@@ -52,31 +53,66 @@ def _gemini_client():
     return _gemini
 
 
-def _gemini_generate(contents, config, fast: bool = False):
-    """generate_content with fallback across free models on overload/quota errors."""
+def _call_model(model, contents, config):
     from google.genai import errors
+    try:
+        return _gemini_client().models.generate_content(model=model, contents=contents, config=config)
+    except errors.APIError as e:
+        # A model that doesn't accept our thinking setting: retry it once without.
+        if getattr(e, "code", 0) == 400 and "think" in str(e).lower() and config.thinking_config:
+            log.warning("Gemini %s rejected thinking_config; retrying without", model)
+            return _gemini_client().models.generate_content(
+                model=model, contents=contents,
+                config=config.model_copy(update={"thinking_config": None}))
+        raise
+
+
+def _retryable(e: Exception) -> bool:
+    from google.genai import errors
+    if isinstance(e, errors.APIError):
+        return (getattr(e, "code", 0) or 0) in _RETRYABLE
+    return True  # timeouts / dropped connections
+
+
+HEDGE_AFTER_S = 4.0
+_pool = ThreadPoolExecutor(max_workers=8)
+
+
+def _gemini_generate(contents, config, fast: bool = False):
+    """generate_content with fallback across free models on overload/quota errors.
+
+    With fast=True the request is "hedged": if the first model hasn't answered after
+    HEDGE_AFTER_S seconds, the second model gets the same request and the first good
+    answer wins. The free tier sometimes queues a request for 10-20 s; this hides that."""
     order = [GEMINI_MODEL, *GEMINI_BACKUPS]
     if fast:
         order = [GEMINI_FAST_MODEL] + [m for m in order if m != GEMINI_FAST_MODEL]
     last = None
+
+    if fast and len(order) >= 2:
+        pending = {_pool.submit(_call_model, order[0], contents, config): order[0]}
+        done, _ = wait(pending, timeout=HEDGE_AFTER_S)
+        if not done or next(iter(done)).exception() is not None:
+            pending[_pool.submit(_call_model, order[1], contents, config)] = order[1]
+        while pending:
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for f in done:
+                model = pending.pop(f)
+                e = f.exception()
+                if e is None:
+                    return f.result()
+                if not _retryable(e):
+                    raise e
+                log.warning("Gemini %s failed (%s), trying next model", model, type(e).__name__)
+                last = e
+        order = order[2:]
+
     for model in order:
         try:
-            try:
-                return _gemini_client().models.generate_content(model=model, contents=contents, config=config)
-            except errors.APIError as e:
-                # A model that doesn't accept our thinking setting: retry it once without.
-                if getattr(e, "code", 0) == 400 and "think" in str(e).lower() and config.thinking_config:
-                    log.warning("Gemini %s rejected thinking_config; retrying without", model)
-                    return _gemini_client().models.generate_content(
-                        model=model, contents=contents,
-                        config=config.model_copy(update={"thinking_config": None}))
+            return _call_model(model, contents, config)
+        except Exception as e:  # noqa: BLE001
+            if not _retryable(e):
                 raise
-        except errors.APIError as e:
-            if (getattr(e, "code", 0) or 0) not in _RETRYABLE:
-                raise
-            log.warning("Gemini %s failed (%s), trying next model", model, getattr(e, "code", "?"))
-            last = e
-        except Exception as e:  # noqa: BLE001  timeouts / dropped connections
             log.warning("Gemini %s failed (%s), trying next model", model, type(e).__name__)
             last = e
     raise last
