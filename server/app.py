@@ -317,6 +317,6 @@ def _stamp(name: str) -> str:
 @app.get("/")
 def index():
     html = (WEB_DIR / "index.html").read_text()
-    for name in ("style.css", "app.js"):
+    for name in ("style.css", "app.js", "sync.js", "firebase-config.js"):
         html = html.replace(f"/static/{name}\"", f"/static/{name}?v={_stamp(name)}\"")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})

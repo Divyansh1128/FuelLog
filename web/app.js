@@ -22,7 +22,45 @@ let pendingItems = null;
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+
+// Every change is time-stamped per day (and for the profile) so cloud sync can tell
+// which copy is newer. See sync.js.
+const EMPTY_DAY = JSON.stringify({ items: [], plan: null });
+function snapshotKeys(st) {
+  const out = { meta: JSON.stringify({ profile: st.profile || null, targets: st.targets || null, weights: st.weights || {}, chat: st.chat || [] }) };
+  for (const d of new Set([...Object.keys(st.days || {}), ...Object.keys(st.plans || {})])) {
+    out["d:" + d] = JSON.stringify({ items: st.days?.[d] || [], plan: st.plans?.[d] || null });
+  }
+  return out;
+}
+let lastKeys = snapshotKeys(state);
+function save() {
+  const cur = snapshotKeys(state), now = Date.now();
+  state.stamps ||= {};
+  for (const [k, v] of Object.entries(cur)) {
+    if (v === lastKeys[k] || (lastKeys[k] === undefined && v === EMPTY_DAY)) continue;
+    state.stamps[k] = now;
+  }
+  lastKeys = cur;
+  localStorage.setItem(KEY, JSON.stringify(state));
+  window.FuelSync?.push();
+}
+
+// Used by sync.js to apply data that arrived from another device.
+window.FuelApp = {
+  state: () => state,
+  toast: (m, ms) => toast(m, ms),
+  applyRemote(fn) {
+    fn(state);
+    lastKeys = snapshotKeys(state);
+    localStorage.setItem(KEY, JSON.stringify(state));
+    if (!state.profile) return;
+    if ($("#main").classList.contains("hidden")) { startApp(); return; }
+    renderAll();
+    if (!$("#tab-progress").classList.contains("hidden")) renderProgress();
+    if (!$("#tab-coach").classList.contains("hidden")) renderChat();
+  },
+};
 function dayItems(k = dateKey(viewDate)) { return (state.days ||= {})[k] ||= []; }
 const isToday = () => dateKey(viewDate) === dateKey(new Date());
 
@@ -544,10 +582,56 @@ $("#import").addEventListener("change", async (e) => {
   } catch { toast("That doesn't look like a FuelLog export"); }
   e.target.value = "";
 });
-$("#reset").addEventListener("click", () => {
-  if (!confirm("Delete your profile and every logged meal on this device?")) return;
-  localStorage.removeItem(KEY); state = {}; showOnboarding();
+$("#reset").addEventListener("click", async () => {
+  const synced = !!window.FuelSync?.user;
+  if (!confirm(synced
+    ? "Delete your profile and every logged meal on all your signed-in devices? This can't be undone."
+    : "Delete your profile and every logged meal on this device?")) return;
+  if (synced) {
+    try { await window.FuelSync.deleteCloud(); } catch (e) { toast("Couldn't delete the cloud copy. Check your connection."); return; }
+  }
+  localStorage.removeItem(KEY); state = {}; lastKeys = snapshotKeys(state); showOnboarding();
 });
+
+/* ------------------------------------------------------------------ account + sync */
+
+const GOOGLE_G = `<svg viewBox="0 0 48 48" aria-hidden="true" style="stroke:none"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.5 5.8c4.4-4 6.8-10 6.8-16.7z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6.1C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.7-4.1-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>`;
+
+function renderSync(S = window.FuelSync) {
+  const on = !!S?.enabled;
+  $("#sync-card").classList.toggle("hidden", !on);
+  $("#ob-signin").classList.toggle("hidden", !on || !!S?.user);
+  if (!on) return;
+  const status = { syncing: "Syncing…", synced: "Synced", error: "Not synced", off: "" }[S.status] || "";
+  if (S.user) {
+    const u = S.user;
+    $("#sync-body").innerHTML = `<div class="account">
+        ${u.photoURL ? `<img src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc((u.displayName || u.email || "?")[0])}</span>`}
+        <div class="account-text"><div>${esc(u.displayName || "Signed in")}</div><div class="note">${esc(u.email || "")}</div></div>
+        <span class="sync-state ${esc(S.status)}"><i></i>${status}</span>
+      </div>
+      ${S.error ? `<p class="note warn">${esc(S.error)}</p>` : `<p class="note">Your meals, weight and profile are the same on every device where you sign in with this account.</p>`}
+      <div class="actions"><button class="btn" id="sign-out">Sign out</button></div>`;
+  } else {
+    $("#sync-body").innerHTML = `<p class="note">Sign in to keep your log the same on your phone and laptop. Your data is backed up and only you can see it.</p>
+      ${S.error ? `<p class="note warn">${esc(S.error)}</p>` : ""}
+      <div class="actions"><button class="btn btn-google" data-signin>${GOOGLE_G}Continue with Google</button></div>`;
+  }
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-signin]")) { window.FuelSync?.signIn(); return; }
+  if (e.target.closest("#sign-out")) {
+    await window.FuelSync?.signOut();
+    toast("Signed out. Your data stays on this device.");
+  }
+});
+function hookSync() {
+  if (!window.FuelSync) return false;
+  window.FuelSync.onChange((S) => renderSync(S));
+  renderSync();
+  return true;
+}
+if (!hookSync()) window.addEventListener("DOMContentLoaded", hookSync, { once: true });
 
 /* ------------------------------------------------------------------ tabs + boot */
 
